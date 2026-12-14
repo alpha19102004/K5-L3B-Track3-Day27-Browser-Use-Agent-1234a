@@ -7,6 +7,5 @@
 
 | Họ tên | Email @vinuni.edu.vn | Mã học viên |
 |---|---|---|
-| Thành viên 1 | | |
-| Thành viên 2 | | |
-| Thành viên 3 | | |
+| Phan Nguyễn Phan Anh | | 2A202604004 |
+| Nguyễn Việt Hoàng | | 2A202604104 |
