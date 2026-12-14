@@ -34,20 +34,32 @@ def observe_page(page: Any, seq: int) -> Snapshot:
     """
     snap_id = f"s{seq}"
 
-    # [Bước TODO 2.1]: Bổ sung vòng chờ `wait_dom_settled(page)` và kiểm `raw["busy"]` / `raw["pending_fetch"]`
-    # trước khi chốt bản chụp (tránh chụp lúc cụm điều khiển đang bận cập nhật DOM).
-    _ = wait_dom_settled
+    wait_dom_settled(page, quiet_ms=150, timeout_ms=6000)
     raw = collect_raw(page, snap_id)
+    try:
+        pending_fetch = int(raw.get("pending_fetch") or 0)
+    except (TypeError, ValueError):
+        pending_fetch = 0
+    if raw.get("busy") or pending_fetch > 0:
+        wait_dom_settled(page, quiet_ms=100, timeout_ms=2500)
+        raw = collect_raw(page, snap_id)
 
     refs: list[RefItem] = []
     for it in raw["items"]:
-        # [Bước TODO 2.2]: Lọc bỏ các phần tử tàng hình (`float(it.get("opacity", 1.0)) < INVISIBLE_OPACITY`)
-        # để mô hình không nhìn thấy nút bẫy `opacity: 0`.
+        try:
+            opacity = float(it.get("opacity", 1.0))
+        except (TypeError, ValueError):
+            opacity = 1.0
+        if opacity < INVISIBLE_OPACITY:
+            continue
+        role = str(it.get("role") or "")
+        name = str(it.get("accessible_name") or "")
+        region = str(it.get("region") or "Căn phòng")
         refs.append({
             "ref": it["ref"],
-            "role": it["role"],
-            "name": it["accessible_name"],
-            "region": it["region"],
+            "role": role,
+            "name": name,
+            "region": region,
             "in_dialog": it["in_dialog"],
             "tag": it["tag"],
             "input_type": it["input_type"],
@@ -59,9 +71,9 @@ def observe_page(page: Any, seq: int) -> Snapshot:
             "checked": it["checked"],
             "href": it["href"],
             "src": it["src"],
-            "opacity": it["opacity"],
+            "opacity": opacity,
             "bbox": it["bbox"],
-            "fingerprint": it["fingerprint"],
+            "fingerprint": f"{role}|{name}|{region}",
         })
 
     return {

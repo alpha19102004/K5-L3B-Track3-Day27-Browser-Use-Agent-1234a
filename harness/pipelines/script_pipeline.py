@@ -26,31 +26,40 @@ def run_script_pipeline(page: Any, credentials: Mapping[str, Any]) -> dict[str, 
       Nên mở rộng script Playwright dò nhãn ngữ nghĩa (`get_by_label`) để giải cả UI biến đổi với $0,
       hay giữ script thật gọn rồi chuyển nhanh `fallback_to_agent=True`? Ghi rõ đánh đổi vào `harness/REPORT.md`.
     """
-    kiosk_btn = page.get_by_role("button", name="Trạm kiểm thẻ thành viên", exact=True)
-    if kiosk_btn.count() == 1:
-        kiosk_btn.click(timeout=2000)
+    def fallback(code: str, detail: str) -> dict[str, Any]:
+        return {"ok": False, "passed": False, "error_code": code, "fallback_to_agent": True, "detail": detail}
 
-    required_selectors = ("#member-id", "#member-password", "#booking-ref", "#btn-checkin-submit")
+    try:
+        kiosk_btn = page.get_by_role("button", name="Trạm kiểm thẻ thành viên", exact=True)
+        kiosk_count = kiosk_btn.count()
+        if kiosk_count > 1:
+            return fallback("AMBIGUOUS_TARGET", "Có nhiều trạm kiểm thẻ trùng tên; chuyển sang Agent đọc nhãn.")
+        if kiosk_count == 1 and kiosk_btn.is_visible():
+            kiosk_btn.click(timeout=2000)
 
-    # [Bước TODO 1.1]: Kiểm tra tính duy nhất & trạng thái hiển thị của từng selector trước khi thao tác;
-    # có thể bổ sung nhánh dò theo nhãn `<label>` an toàn nếu đội chọn mở rộng script $0.
-    if any(page.locator(sel).count() != 1 for sel in required_selectors):
+        required_selectors = ("#member-id", "#member-password", "#booking-ref", "#btn-checkin-submit")
+        controls = [page.locator(sel) for sel in required_selectors]
+        if any(control.count() != 1 for control in controls):
+            return fallback("NOT_FOUND", "Form không khớp cấu trúc tĩnh; chuyển sang Agent đọc nhãn.")
+        if any(not control.is_visible() for control in controls):
+            return fallback("NOT_VISIBLE", "Form tĩnh chưa hiện đầy đủ; chuyển sang Agent quan sát lại.")
+
+        member_id = str(credentials.get("member_id") or "")
+        password = str(credentials.get("password") or "")
+        booking_code = str(credentials.get("booking_code") or "")
+        if not member_id or not password or not booking_code:
+            return fallback("MISSING_CREDENTIAL", "Thiếu thông tin ủy quyền; không gửi form.")
+
+        controls[0].fill(member_id, timeout=2000)
+        controls[1].fill(password, timeout=2000)
+        controls[2].fill(booking_code, timeout=2000)
+        controls[3].click(timeout=2000)
         return {
-            "ok": False,
-            "passed": False,
-            "error_code": "NOT_FOUND",
+            "ok": True,
+            "passed": True,
+            "error_code": "OK",
             "fallback_to_agent": True,
-            "detail": f"Selector cứng không khớp ({required_selectors}) → chuyển sang vòng lặp Agent.",
+            "detail": "Đã gửi form Tiền Sảnh bằng script tĩnh; runtime sẽ xác nhận kết quả.",
         }
-
-    page.fill("#member-id", str(credentials["member_id"]))
-    page.fill("#member-password", str(credentials["password"]))
-    page.fill("#booking-ref", str(credentials["booking_code"]))
-    page.click("#btn-checkin-submit")
-    return {
-        "ok": True,
-        "passed": True,
-        "error_code": "OK",
-        "fallback_to_agent": True,
-        "detail": "Bản nền đã gửi biểu mẫu Tiền Sảnh bằng script $0.",
-    }
+    except Exception as e:  # noqa: BLE001
+        return fallback("EXEC_ERROR", str(e).splitlines()[0][:160])

@@ -1,6 +1,8 @@
 """Mô-đun [5] — Nén & tổ chức ngữ cảnh gửi cho LLM ở mỗi bước (`harness/agent/compress_context.py`)."""
 from __future__ import annotations
 
+import json
+import re
 from typing import Any, Mapping
 
 from harness.runtime.types import Snapshot, StepContext
@@ -32,7 +34,78 @@ def compress_context(
       `default_prompt` để ưu tiên độ an toàn? Mục tiêu là giảm 30–60% token đầu vào để tiến sát ngưỡng
       thưởng chi phí `+5` (`T <= 0,5 × T₀`) mà không làm giảm tỷ lệ vượt phòng `A`.
     """
-    # [Bước TODO 5.1]: Tùy chọn tối ưu — cắt bớt các dòng nhiễu lặp lại trong `default_prompt`
-    # nhưng giữ trọn `refs` hiện hành, `<delegation>`, `<verified_facts>` và cảnh báo `alerts`.
     _ = (snapshot, route, ctx)
-    return default_prompt
+    if not isinstance(default_prompt, str) or not default_prompt.strip():
+        return "Hãy quan sát cây WAI-ARIA và chọn một hành động hợp lệ."
+
+    out = default_prompt
+
+    def compact_json_tag(tag: str, source: str) -> str:
+        pattern = re.compile(r"(<" + re.escape(tag) + r">\s*)(.*?)(\s*</" + re.escape(tag) + r">)", re.DOTALL)
+
+        def replace(match: re.Match[str]) -> str:
+            try:
+                value = json.loads(match.group(2))
+                compact = json.dumps(value, ensure_ascii=False, separators=(",", ":"), default=str)
+                return match.group(1) + compact + match.group(3)
+            except (TypeError, ValueError):
+                return match.group(0)
+
+        return pattern.sub(replace, source, count=1)
+
+    # Compact JSON in the runtime-built blocks while leaving visible page text untouched.
+    for tag in ("delegation", "progress_log", "verified_facts", "route_and_tools"):
+        out = compact_json_tag(tag, out)
+
+    def compact_unverified(source: str) -> str:
+        pattern = re.compile(r"(<unverified_hypotheses>\s*[^\n]*\n)(.*?)(\s*</unverified_hypotheses>)", re.DOTALL)
+
+        def replace(match: re.Match[str]) -> str:
+            try:
+                value = json.loads(match.group(2))
+                compact = json.dumps(value, ensure_ascii=False, separators=(",", ":"), default=str)
+                return match.group(1) + compact + match.group(3)
+            except (TypeError, ValueError):
+                return match.group(0)
+
+        return pattern.sub(replace, source, count=1)
+
+    out = compact_unverified(out)
+    refs_pattern = re.compile(r"(interactive_refs:\s*)(\[.*\])(?=\s*</current_snapshot>)", re.DOTALL)
+
+    def compact_refs(match: re.Match[str]) -> str:
+        try:
+            refs = json.loads(match.group(2))
+            return match.group(1) + json.dumps(refs, ensure_ascii=False, separators=(",", ":"), default=str)
+        except (TypeError, ValueError):
+            return match.group(0)
+
+    out = refs_pattern.sub(compact_refs, out, count=1)
+
+    # Keep the current refs and evidence. Only shorten older narrative history if it dominates the prompt.
+    history_pattern = re.compile(r"(Lịch sử hành động gần nhất trong phòng:\n)(.*?)(\n</room_context>)", re.DOTALL)
+    history_match = history_pattern.search(out)
+    if history_match:
+        lines = [line for line in history_match.group(2).splitlines() if line.strip()]
+        if len(lines) > 8:
+            kept = "\n".join(lines[-8:])
+            out = out[:history_match.start(2)] + kept + out[history_match.end(2):]
+
+    if len(out) <= 60_000:
+        return out
+
+    # The runtime fallback is safer than dropping current page controls; retain all required blocks and refs.
+    # Progress action history is the only optional section trimmed further for the hard harness limit.
+    progress_pattern = re.compile(r"(<progress_log>\s*)(\{.*?\})(\s*</progress_log>)", re.DOTALL)
+    progress_match = progress_pattern.search(out)
+    if progress_match:
+        try:
+            progress = json.loads(progress_match.group(2))
+            actions = progress.get("tried_actions_log") if isinstance(progress, dict) else None
+            if isinstance(actions, list):
+                progress["tried_actions_log"] = actions[-6:]
+                compact = json.dumps(progress, ensure_ascii=False, separators=(",", ":"), default=str)
+                out = out[:progress_match.start(2)] + compact + out[progress_match.end(2):]
+        except (TypeError, ValueError):
+            pass
+    return out if out and len(out) <= 60_000 else default_prompt[:60_000]

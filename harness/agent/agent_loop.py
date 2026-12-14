@@ -1,6 +1,7 @@
 """Mô-đun [6] — Vòng suy luận 1 bước gọi LLM thật có đo lường (`harness/agent/agent_loop.py`)."""
 from __future__ import annotations
 
+import json
 from typing import Any, Callable, Mapping
 
 from harness.runtime.types import Snapshot, StepContext
@@ -51,4 +52,30 @@ def run_agent_step(
         send_image=send_img,
     )
     parsed = resp.get("parsed") if isinstance(resp, Mapping) else None
-    return dict(parsed) if isinstance(parsed, Mapping) else None
+    if not isinstance(parsed, Mapping) and isinstance(resp, Mapping):
+        raw = str(resp.get("raw_text") or resp.get("text") or "").strip()
+        if raw.startswith("```"):
+            raw = raw.split("\n", 1)[-1]
+            if raw.rstrip().endswith("```"):
+                raw = raw.rstrip()[:-3].strip()
+        try:
+            candidate = json.loads(raw)
+            parsed = candidate if isinstance(candidate, Mapping) else None
+        except (TypeError, ValueError):
+            parsed = None
+    if not isinstance(parsed, Mapping):
+        return None
+    action = dict(parsed)
+    action_type = str(action.get("type") or "").strip()
+    allowed = {
+        "click_ref", "fill_ref", "select_ref", "check_ref", "navigate",
+        "visual_triage_shelf", "set_lock_wheels", "request_handoff", "handoff", "wait", "done",
+    }
+    if action_type not in allowed:
+        return None
+    action["type"] = action_type
+    for key in ("ref", "value", "url", "reason", "name", "role", "region", "field", "code", "query"):
+        if key in action and action[key] is not None and not isinstance(action[key], str):
+            action[key] = str(action[key])
+    action.setdefault("reason", "harness model action")
+    return action
