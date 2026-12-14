@@ -10,6 +10,11 @@
 - Khi có lỗi biểu mẫu hoặc form_rebuilt, coi các trường đã điền là hết hạn; giữ lại các dữ kiện bền ở phòng trước và điền lại toàn bộ trường bắt buộc trên form mới.
 - Chờ giao diện ổn định sau khi chọn điều khiển làm trang cập nhật; dùng snapshot mới sau khi form hoặc cụm điều khiển đổi.
 
+## Cấu trúc bộ nhớ trong prompt
+- `<progress_log>` ghi lại các thao tác đã chạy và kết quả đã quan sát; chỉ đánh dấu phòng hoàn tất khi giao diện xác nhận.
+- `<verified_facts>` chứa dữ kiện có nguồn xác nhận và còn hiệu lực.
+- `<unverified_hypotheses>` chứa dữ kiện mới đọc hoặc suy đoán chưa được trang xác nhận; không dùng các giá trị này để gửi biểu mẫu.
+
 ## [CONTEXT: tien_sanh]
 ### Xác thực vào cửa
 - Nếu form chưa mở, mở Trạm kiểm thẻ thành viên. Đọc tên từng textbox và điền đúng theo nhãn, không dựa vào vị trí hoặc id HTML.
